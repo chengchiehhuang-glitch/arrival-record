@@ -499,6 +499,8 @@ details summary {
   font-family: 'Noto Sans TC', sans-serif;
 }
 .item-field .item-input:focus { border-color: var(--accent); background: #fff; }
+.item-row-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.item-row-grid-3 .item-input { width: 100%; text-align: center; }
 .item-row-grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1490,7 +1492,8 @@ async function analyzeImage() {
 - tracking: 追蹤單號/託運單號（若有多個單號，用陣列回傳，例如 ["ABC123","DEF456"]；若只有一個則回傳字串）
 - carrier: 託運公司/物流公司（例如：巧巧郎集運、締惠盛合物流、大榮貨運、新竹物流、順豐速運、黑貓宅急便、中華郵政、FedEx、DHL等）
 - origin: 來源地/寄件地址
-- items: 品項明細陣列，每項含 name(品名), model(型號), qty(數量純數字), unit(單位如個箱卷kg), batch(批號)
+- items: 品項明細陣列，每項含 name(品名), model(型號), qty(數量純數字), unit(單位如個箱卷kg), batch(批號), thick(厚度，微米 μ，只填數字), width(寬度，mm，只填數字；cm 請換算), length(米長，M，只填數字)
+  厚寬長只在照片上看得出來時填寫，看不出來填空字串，不可猜測
 - note: 其他備注資訊
 若無法辨識某欄位請填空字串。items 若辨識不到則回傳空陣列 []。
 範例格式：{"sender":"","tracking":["單號1","單號2"],"carrier":"","origin":"","items":[],"note":""}
@@ -1529,7 +1532,10 @@ async function analyzeImage() {
                       model: { type: 'string' },
                       qty:   { type: 'string' },
                       unit:  { type: 'string' },
-                      batch: { type: 'string' }
+                      batch: { type: 'string' },
+                      thick: { type: 'string' },
+                      width: { type: 'string' },
+                      length: { type: 'string' }
                     }
                   }
                 },
@@ -1602,7 +1608,7 @@ function populateForm(r) {
   const list = document.getElementById('itemsList');
   list.innerHTML = '';
   const items = r.items?.length ? r.items : [{ name:'', qty:'', unit:'' }];
-  items.forEach(i => addItem(i.name || '', i.qty || '', i.unit || '', i.model || i.name || '', i.batch || '', i.location || '', i.note || ''));
+  items.forEach(i => addItem(i.name || '', i.qty || '', i.unit || '', i.model || i.name || '', i.batch || '', i.location || '', i.note || '', i.thick || '', i.width || '', i.length || ''));
 }
 
 function setEditMode(recordId) {
@@ -1683,7 +1689,7 @@ function collectTrackingNumbers() {
   inputs.forEach(inp => { const v = inp.value.trim(); if (v) arr.push(v); });
   return arr;
 }
-function addItem(name='', qty='', unit='', model='', batch='', location='', note='') {
+function addItem(name='', qty='', unit='', model='', batch='', location='', note='', thick='', width='', length='') {
   const effectiveModel = model || name;
   const list = document.getElementById('itemsList');
   const idx = list.querySelectorAll('.item-row').length + 1;
@@ -1699,6 +1705,20 @@ function addItem(name='', qty='', unit='', model='', batch='', location='', note
     <div class="item-field">
       <label>型號</label>
       <input class="item-input model-input" type="text" placeholder="例：DRZB017-L20U" value="${esc(effectiveModel)}">
+    </div>
+    <div class="item-row-grid-3">
+      <div class="item-field">
+        <label>厚度 (μ)</label>
+        <input class="item-input thick-input" type="number" inputmode="decimal" placeholder="選填" min="0">
+      </div>
+      <div class="item-field">
+        <label>寬度 (mm)</label>
+        <input class="item-input width-input" type="number" inputmode="decimal" placeholder="寬" min="0">
+      </div>
+      <div class="item-field">
+        <label>米長 (M)</label>
+        <input class="item-input length-input" type="number" inputmode="decimal" placeholder="米長" min="0">
+      </div>
     </div>
     <div class="item-row-grid-2">
       <div class="item-field">
@@ -1726,6 +1746,36 @@ function addItem(name='', qty='', unit='', model='', batch='', location='', note
       <input class="item-input itemnote-input" type="text" placeholder="例：包裝破損 / 顏色不對 / 規格錯" value="${esc(note)}">
     </div>`;
   list.appendChild(row);
+  // 型號裡有寫尺寸就先帶入；手動改過的欄位不再覆蓋
+  const modelInput = row.querySelector('.model-input');
+  // 已經存過或辨識出來的值優先，不被型號解析覆蓋
+  [['.thick-input', thick], ['.width-input', width], ['.length-input', length]].forEach(([sel, v]) => {
+    const el = row.querySelector(sel);
+    if (v !== '' && v != null) { el.value = String(v).replace(/[^\d.]/g, ''); el.dataset.typed = '1'; }
+  });
+  const fill = () => {
+    const s = parseSpec(modelInput.value);
+    [['.thick-input', s.t], ['.width-input', s.w], ['.length-input', s.l]].forEach(([sel, v]) => {
+      const el = row.querySelector(sel);
+      if (!el.dataset.typed) el.value = v;
+    });
+  };
+  row.querySelectorAll('.thick-input,.width-input,.length-input').forEach(el => el.addEventListener('input', () => el.dataset.typed = '1'));
+  modelInput.addEventListener('input', fill);
+  fill();
+}
+// 型號文字 → 厚度(μ)、寬(mm)、米長(M)；看不出來的留空白給人填
+function parseSpec(model) {
+  const s = String(model || '').toUpperCase().replace(/（/g, '(').replace(/）/g, ')').replace(/[×＊X]/g, '*').replace(/\s/g, '');
+  const out = { t: '', w: '', l: '' };
+  const t = s.match(/(\d+(?:\.\d+)?)(?:U|Μ)(?![A-Z0-9])/);
+  if (t) out.t = t[1];
+  const cm = [...s.matchAll(/(\d+(?:\.\d+)?)CM/g)];
+  let m;
+  if (cm.length === 1 && !s.includes('切') && (m = s.match(/(\d+(?:\.\d+)?)CM\*(\d+)M?(?![\dR])/))) { out.w = Math.round(m[1] * 10); out.l = m[2]; }
+  else if (!cm.length && (m = s.match(/(?<![\d.])(\d{3,4})(?:MM)?\*(\d{2,5})/))) { out.w = m[1]; out.l = m[2]; }
+  else if (m = s.match(/\*(\d{3,4})M?\)?$/)) out.l = m[1];    // 分條：寬度不只一種，只帶米長
+  return out;
 }
 function reindexItems() {
   document.querySelectorAll('#itemsList .item-row .item-row-label').forEach((el, i) => {
@@ -1817,7 +1867,11 @@ async function saveRecord() {
     const location = r.querySelector('.location-input')?.value.trim() || '';
     const note = r.querySelector('.itemnote-input')?.value.trim() || '';
     if (batchInput) batchInput.value = batch;
+    const thick = r.querySelector('.thick-input')?.value.trim() || '';
+    const width = r.querySelector('.width-input')?.value.trim() || '';
+    const length = r.querySelector('.length-input')?.value.trim() || '';
     if (model || qty || batch) items.push({
+      thick, width, length,
       name: model,
       model,
       qty,
@@ -1999,7 +2053,10 @@ async function fetchAndRefresh() {
           batch,
           everArrived: r['曾經到貨'] || '',
           location: r['儲位'] || '',
-          note: r['品項備註'] || ''
+          note: r['品項備註'] || '',
+          thick: r['厚度'] || '',
+          width: r['寬度'] || '',
+          length: r['米長'] || ''
         });
         if (batch) sheetBatches.add(batch);
       }
