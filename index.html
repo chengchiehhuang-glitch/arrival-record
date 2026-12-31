@@ -3387,7 +3387,7 @@ if ('serviceWorker' in navigator) {
 </style>
 <script>
 (function () {
-  let catalog = [], houses = [], loading = false;
+  let catalog = [], houses = [], stock = {}, stockAt = '', loading = false;
   const n = s => String(s || '').toUpperCase().replace(/[\s\-_.()（）]/g, '');
   const $ = id => document.getElementById(id);
   async function load() {
@@ -3397,6 +3397,8 @@ if ('serviceWorker' in navigator) {
       const j = await gasJson(await fetch(gasGetUrl('module=catalog')));
       catalog = Array.isArray(j.customers) ? j.customers : [];
       houses = Array.isArray(j.warehouses) ? j.warehouses : [];
+      stock = j.stock || {};
+      stockAt = j.stockAt || '';
     } catch (e) { console.warn('客戶品項清單讀取失敗', e); }
     loading = false;
   }
@@ -3446,8 +3448,28 @@ if ('serviceWorker' in navigator) {
     note.value = [code ? '倉位' + code : '', rest].filter(Boolean).join(' ');
     el.value = code;
   };
+  // 這一列品項在各倉位的帳上庫存。品號格式：原編-厚度寬度長度，例如 T619-MG22-30-12640180
+  function stockOf(row) {
+    const val = s => (row.querySelector(s)?.value || '').trim();
+    const orig = val('.ship-orig-input').toUpperCase(), size = val('.ship-spec-input').match(/(\d{2,4})\s*(?:MM)?\s*[xX×*]\s*(\d{2,5})/i);
+    if (!orig || !size) return null;
+    const tail = new RegExp('^\\d{0,3}' + size[1] + size[2] + '$');
+    const sum = {};
+    let found = false;
+    Object.keys(stock).forEach(no => {
+      if (no.startsWith(orig + '-') && tail.test(no.slice(orig.length + 1))) stock[no].forEach(([h, q]) => { sum[h] = (sum[h] || 0) + q; found = true; });
+    });
+    return found ? sum : {};
+  }
   function housePick(el) {
-    show(box(el), houseHit(el.value.trim()), h => `${esc(h.c)}<small>${esc(h.n)}</small>`, h => setHouse(el, h.c));
+    const q = el.value.trim(), have = stockOf(el.closest('.item-row')) || {};
+    const k = n(q), chosen = houses.some(h => n(h.c) === k);
+    const stocked = houses.filter(h => have[h.c] && (!k || chosen || n(h.c).includes(k) || n(h.n).includes(k))).sort((a, b) => have[b.c] - have[a.c]);
+    const rest = houseHit(q).filter(h => !stocked.includes(h));
+    const known = stockOf(el.closest('.item-row'));
+    show(box(el), stocked.concat(rest).slice(0, 12), h => `${esc(h.c)}<small>${esc(h.n)}${have[h.c]
+      ? `　<b style="color:#0a7a3d">帳上庫存 ${+have[h.c].toFixed(2)}（${esc(stockAt)}）</b>`
+      : known ? '　帳上無庫存' : ''}</small>`, h => setHouse(el, h.c));
   }
   function houseCheck(el) {   // 只收清單裡的倉位，避免打錯
     if (!houses.length) return;
@@ -3512,7 +3534,7 @@ if ('serviceWorker' in navigator) {
     const bad = (need.length ? need : rows.slice(0, 1)).find(r => !/倉位\S/.test(r.querySelector('.ship-note-input').value));
     return bad ? rows.indexOf(bad) + 1 : 0;
   };
-  window.__setShipCatalog = (c, h) => { catalog = c; houses = h || houses; };
+  window.__setShipCatalog = (c, h, s) => { catalog = c; houses = h || houses; stock = s || stock; };
 })();
 </script>
 </body>
