@@ -3445,7 +3445,7 @@ if ('serviceWorker' in navigator) {
     show(box(el), hit, x => `${esc(x.o || '（無原編）')}<small>${esc(x.i)}　${esc(x.w || '640')}×${esc(x.l)}　${esc(x.d.slice(5))} 出過</small>`, x => {
       row.querySelector('.ship-product-input').value = x.i;
       row.querySelector('.ship-orig-input').value = x.o;
-      if (x.l) row.querySelector('.ship-spec-input').value = `${x.w || 640}x${x.l}M`;
+      if (x.l) row.querySelector('.ship-spec-input').value = `${/^(32|61|64|128)$/.test(x.w) ? x.w * 10 : x.w || 640}x${x.l}M`;
       row.querySelector('.ship-unit-input').value = 'R';
       row.querySelector('.ship-batch-input').focus();
     });
@@ -3465,7 +3465,7 @@ if ('serviceWorker' in navigator) {
   // 這一列品項在各倉位的帳上庫存。品號格式：原編-厚度寬度長度，例如 T619-MG22-30-12640180
   const rowSize = row => {
     const m = (row.querySelector('.ship-spec-input')?.value || '').match(/(\d{2,4}(?:\.\d+)?)\s*(mm|cm)?\s*[xX×*]\s*(\d{2,5})/i);
-    return m ? { w: +m[1] * ((m[2] || '').toLowerCase() === 'cm' ? 10 : 1), l: +m[3] } : null;
+    return m ? { w: +m[1] * ((m[2] || '').toLowerCase() === 'cm' || (!m[2] && /^(32|61|64|128)$/.test(m[1])) ? 10 : 1), l: +m[3] } : null;   // 沒寫單位的 32、61、64、128 是公分
   };
   function stockFor(orig, w, l) {
     const tail = new RegExp('^\\d{0,3}' + w + l + '$'), sum = {};
