@@ -2894,6 +2894,11 @@ async function saveShipment() {
   if (!items.length) items.push({ productName:'', origCode:'', spec:'', qty:'', unit:'', batch:'', shipBatch:'', note:'' });
   const noHouse = window.__missingHouse ? await window.__missingHouse() : 0;
   if (noHouse) { showToast(`第 ${noHouse} 筆品項還沒選倉位`, 'err'); return; }
+  if (window.__stockCheck) {
+    if (!await window.__stockCheck()) return;
+    const notes = [...document.querySelectorAll('#shipItemsList .item-row')].map(r => r.querySelector('.ship-note-input').value.trim());
+    items.forEach((it, k) => { if (notes[k] !== undefined) it.note = notes[k]; });
+  }
 
   const isEditing = !!shipEditingId;
   const oldRecord = isEditing ? shipRecords.find(r => r.id === shipEditingId) : null;
@@ -3387,11 +3392,11 @@ if ('serviceWorker' in navigator) {
 </style>
 <script>
 (function () {
-  let catalog = [], houses = [], stock = {}, stockAt = '', loading = false;
+  let catalog = [], houses = [], stock = {}, stockAt = '', loading = false, loadedAt = 0;
   const n = s => String(s || '').toUpperCase().replace(/[\s\-_.()（）]/g, '');
   const $ = id => document.getElementById(id);
-  async function load() {
-    if (catalog.length || loading) return;
+  async function load(fresh) {   // fresh：超過 1 分鐘就重抓，庫存才是新的
+    if (loading || (catalog.length && !(fresh && Date.now() - loadedAt > 60000))) return;
     loading = true;
     try {
       const j = await gasJson(await fetch(gasGetUrl('module=catalog')));
@@ -3399,6 +3404,7 @@ if ('serviceWorker' in navigator) {
       houses = Array.isArray(j.warehouses) ? j.warehouses : [];
       stock = j.stock || {};
       stockAt = j.stockAt || '';
+      loadedAt = Date.now();
     } catch (e) { console.warn('客戶品項清單讀取失敗', e); }
     loading = false;
   }
@@ -3449,24 +3455,80 @@ if ('serviceWorker' in navigator) {
     el.value = code;
   };
   // 這一列品項在各倉位的帳上庫存。品號格式：原編-厚度寬度長度，例如 T619-MG22-30-12640180
-  function stockOf(row) {
-    const val = s => (row.querySelector(s)?.value || '').trim();
-    const orig = val('.ship-orig-input').toUpperCase(), size = val('.ship-spec-input').match(/(\d{2,4})\s*(?:MM)?\s*[xX×*]\s*(\d{2,5})/i);
-    if (!orig || !size) return null;
-    const tail = new RegExp('^\\d{0,3}' + size[1] + size[2] + '$');
-    const sum = {};
-    let found = false;
-    Object.keys(stock).forEach(no => {
-      if (no.startsWith(orig + '-') && tail.test(no.slice(orig.length + 1))) stock[no].forEach(([h, q]) => { sum[h] = (sum[h] || 0) + q; found = true; });
-    });
-    return found ? sum : {};
+  const rowSize = row => {
+    const m = (row.querySelector('.ship-spec-input')?.value || '').match(/(\d{2,4}(?:\.\d+)?)\s*(mm|cm)?\s*[xX×*]\s*(\d{2,5})/i);
+    return m ? { w: +m[1] * ((m[2] || '').toLowerCase() === 'cm' ? 10 : 1), l: +m[3] } : null;
+  };
+  function stockFor(orig, w, l) {
+    const tail = new RegExp('^\\d{0,3}' + w + l + '$'), sum = {};
+    let keys = Object.keys(stock).filter(no => no.startsWith(orig + '-') && tail.test(no.slice(orig.length + 1)));
+    if (!keys.length && stock[orig]) keys = [orig];          // 品號沒有尺寸碼的品項
+    keys.forEach(no => stock[no].forEach(([h, q]) => { sum[h] = (sum[h] || 0) + q; }));
+    return { sum, known: keys.length > 0 };
   }
+  const rowOrig = row => (row.querySelector('.ship-orig-input')?.value || '').trim().toUpperCase();
+  function stockOf(row) {
+    const orig = rowOrig(row), size = rowSize(row);
+    return orig && size ? stockFor(orig, size.w, size.l).sum : null;
+  }
+  const places = sum => Object.entries(sum).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([h, q]) => `${h} 有 ${+q.toFixed(2)}`).join('、');
+  // 回傳 { short: 庫存不足的原因, note: 只是提醒 }；used 累計同一張單裡前面幾列用掉的量
+  function checkRow(row, used = {}) {
+    const out = { short: '', note: '' }, orig = rowOrig(row), size = rowSize(row);
+    if (size && size.w !== 640) out.note = `寬 ${size.w} 不是整卷 640，不會自動列印標籤`;
+    const house = (row.querySelector('.ship-note-input').value.match(/倉位(\S+)/) || [])[1];
+    const unit = (row.querySelector('.ship-unit-input')?.value || '').trim().toUpperCase();
+    const qty = parseFloat(row.querySelector('.ship-qty-input')?.value);
+    if (!stockAt || !orig || !size || !house || !qty || !['', 'R', '卷'].includes(unit)) return out;
+    const { sum, known } = stockFor(orig, size.w, size.l), key = [orig, size.w, size.l, house].join('|');
+    const have = sum[house] || 0, need = (used[key] || 0) + qty;
+    used[key] = need;
+    if (need <= have) return out;
+    const other = Object.fromEntries(Object.entries(sum).filter(([h]) => h !== house));
+    const wide = size.w === 640 ? stockFor(orig, 1280, size.l).sum : {};
+    out.short = `${house} 的 ${size.w}×${size.l} 帳上只有 ${+have.toFixed(2)}，要出 ${need}。`
+      + (Object.keys(other).length ? `其他倉位：${places(other)}。` : '')
+      + (Object.keys(wide).length ? `1280×${size.l} 在 ${places(wide)}，請先做調整單。` : known || Object.keys(other).length ? '' : '帳上查無這個品項／規格。');
+    return out;
+  }
+  function showWarnings() {
+    const used = {};
+    document.querySelectorAll('#shipItemsList .item-row').forEach(row => {
+      let d = row.querySelector('.ship-stock-warn');
+      if (!d) {
+        const field = row.querySelector('.ship-house-input')?.closest('.item-field');
+        if (!field) return;
+        d = document.createElement('div'); d.className = 'ship-stock-warn'; field.appendChild(d);
+      }
+      const r = checkRow(row, used), text = [r.short, r.note].filter(Boolean).join(' ');
+      if (d.textContent !== text) d.textContent = text;
+      d.style.cssText = `font-size:13px;margin-top:4px;color:${r.short ? '#c0262d' : '#9a6700'};font-weight:600`;
+    });
+  }
+  // 送出前：庫存不足就擋下；使用者可選「仍要送出」（標籤照印、這筆不打單）
+  window.__stockCheck = async () => {
+    await load(true);
+    const rows = [...document.querySelectorAll('#shipItemsList .item-row')], used = {}, bad = [];
+    rows.forEach((row, i) => {
+      const note = row.querySelector('.ship-note-input');
+      note.value = note.value.replace(/不打單\s*/g, '').trim();
+      const r = checkRow(row, used);
+      if (r.short) bad.push({ i, row, text: r.short });
+    });
+    showWarnings();
+    if (!bad.length) return true;
+    const force = confirm('庫存不足，不能打出貨單：\n\n' + bad.map(b => `第 ${b.i + 1} 筆：${b.text}`).join('\n')
+      + '\n\n按「取消」回去修改（建議）。\n按「確定」＝仍要送出：標籤照印，但這筆不會打出貨單。');
+    if (force) bad.forEach(b => { const n = b.row.querySelector('.ship-note-input'); n.value = (n.value + ' 不打單').trim(); });
+    return force;
+  };
   function housePick(el) {
     const q = el.value.trim(), have = stockOf(el.closest('.item-row')) || {};
     const k = n(q), chosen = houses.some(h => n(h.c) === k);
     const stocked = houses.filter(h => have[h.c] && (!k || chosen || n(h.c).includes(k) || n(h.n).includes(k))).sort((a, b) => have[b.c] - have[a.c]);
     const rest = houseHit(q).filter(h => !stocked.includes(h));
     const known = stockOf(el.closest('.item-row'));
+    showWarnings();
     show(box(el), stocked.concat(rest).slice(0, 12), h => `${esc(h.c)}<small>${esc(h.n)}${have[h.c]
       ? `　<b style="color:#0a7a3d">帳上庫存 ${+have[h.c].toFixed(2)}（${esc(stockAt)}）</b>`
       : known ? '　帳上無庫存' : ''}</small>`, h => setHouse(el, h.c));
@@ -3511,6 +3573,7 @@ if ('serviceWorker' in navigator) {
   list.querySelectorAll('.item-row').forEach(addLabelChoice);
   const onType = e => {
     const t = e.target;
+    if (t.matches && t.matches('#shipItemsList input, #shipItemsList select')) load(true).then(() => setTimeout(showWarnings, 0));
     if (t.id === 'ship_customer' || t.id === 'ship_customer_code') load().then(() => customerPick(t));
     else if (t.matches && t.matches('.ship-orig-input, .ship-product-input')) load().then(() => itemPick(t));
     else if (t.matches && t.matches('.ship-house-input')) load().then(() => housePick(t));
@@ -3521,7 +3584,7 @@ if ('serviceWorker' in navigator) {
     const wrap = e.target.closest && e.target.closest('#module-shipment .item-field, #module-shipment .field-group');
     if (wrap) setTimeout(() => wrap.querySelectorAll('.pick-list').forEach(b => b.classList.remove('show')), 200);
     const t = e.target;
-    if (t.matches('.ship-house-input')) setTimeout(() => houseCheck(t), 250);
+    if (t.matches('.ship-house-input')) setTimeout(() => { houseCheck(t); showWarnings(); }, 250);
   });
   // 送出前檢查：回傳第一筆沒選倉位的品項序號，0 表示都有。清單讀不到時不擋，避免整個出貨停擺
   window.__missingHouse = async () => {
@@ -3534,7 +3597,7 @@ if ('serviceWorker' in navigator) {
     const bad = (need.length ? need : rows.slice(0, 1)).find(r => !/倉位\S/.test(r.querySelector('.ship-note-input').value));
     return bad ? rows.indexOf(bad) + 1 : 0;
   };
-  window.__setShipCatalog = (c, h, s) => { catalog = c; houses = h || houses; stock = s || stock; };
+  window.__setShipCatalog = (c, h, s) => { catalog = c; houses = h || houses; stock = s || stock; stockAt = 'test'; loadedAt = Date.now(); };
 })();
 </script>
 </body>
