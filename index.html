@@ -2873,7 +2873,15 @@ async function uploadShipmentPhoto(record, photo, kind = 'main', seq = 0) {
   return '';
 }
 
+// 按下後先鎖按鈕：庫存檢查要抓網路，這段時間再按一次會存成兩筆
 async function saveShipment() {
+  const btn = document.getElementById('shipSaveBtn');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try { await saveShipmentNow(); } finally { btn.disabled = false; }
+}
+
+async function saveShipmentNow() {
   const customer = document.getElementById('ship_customer').value.trim();
   const customerCode = document.getElementById('ship_customer_code').value.trim();
   if (!customer) { showToast('請填寫客戶', 'err'); return; }
