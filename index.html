@@ -3436,11 +3436,17 @@ if ('serviceWorker' in navigator) {
     const note = row.querySelector('.ship-note-input');
     const d = document.createElement('div');
     d.className = 'item-field';
-    d.innerHTML = '<label>標籤</label><select class="item-input ship-label-choice"><option value="">換標</option><option>不換標</option><option>不貼標</option></select>';
+    d.innerHTML = '<label>標籤</label><select class="item-input ship-label-choice"><option value="">換標</option><option>不換標</option><option>不貼標</option></select>'
+      + '<label>小標（貼外箱）</label><select class="item-input ship-small-choice"><option value="">不貼小標</option>'
+      + [1, 2, 3, 4, 5, 6, 8, 10].map(i => `<option value="小標${i}">小標 ${i} 張</option>`).join('') + '</select>';
     note.closest('.item-field').before(d);
-    const sel = d.querySelector('select');
+    const sel = d.querySelector('.ship-label-choice'), small = d.querySelector('.ship-small-choice');
     sel.value = (note.value.match(/不換標|不貼標/) || [''])[0];
-    sel.onchange = () => { note.value = [sel.value, note.value.replace(/(不換標|不貼標)\s*/g, '').trim()].filter(Boolean).join(' '); };
+    small.value = (note.value.match(/小標\d+/) || [''])[0];
+    sel.onchange = small.onchange = () => {
+      const rest = note.value.replace(/(不換標|不貼標|小標\d+)\s*/g, '').trim();
+      note.value = [sel.value, small.value, rest].filter(Boolean).join(' ');
+    };
     row.querySelector('.ship-ship-batch-input').placeholder = '留空由系統計算';
   }
   const list = $('shipItemsList');
