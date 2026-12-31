@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator) {
   // 回傳 { short: 庫存不足的原因, note: 只是提醒 }；used 累計同一張單裡前面幾列用掉的量
   function checkRow(row, used = {}) {
     const out = { short: '', note: '' }, orig = rowOrig(row), size = rowSize(row);
-    if (size && size.w !== 640) out.note = `寬 ${size.w} 不是整卷 640，不會自動列印標籤`;
+    if (size && !(size.w >= 600 && size.w <= 660) && !(size.w >= 1200 && size.w <= 1300)) out.note = `寬 ${size.w} 的標籤張數要人工決定，不會自動列印`;
     const house = (row.querySelector('.ship-note-input').value.match(/倉位(\S+)/) || [])[1];
     const unit = (row.querySelector('.ship-unit-input')?.value || '').trim().toUpperCase();
     const qty = parseFloat(row.querySelector('.ship-qty-input')?.value);
@@ -3485,10 +3485,12 @@ if ('serviceWorker' in navigator) {
     used[key] = need;
     if (need <= have) return out;
     const other = Object.fromEntries(Object.entries(sum).filter(([h]) => h !== house));
-    const wide = size.w === 640 ? stockFor(orig, 1280, size.l).sum : {};
+    const mine = new RegExp('^\\d{0,3}' + size.w + size.l + '$');   // 庫存裡同原編的其他規格
+    const specs = Object.keys(stock).filter(no => no.startsWith(orig + '-') && !mine.test(no.slice(orig.length + 1)) && stock[no].length)
+      .slice(0, 3).map(no => `${no}（${places(Object.fromEntries(stock[no]))}）`).join('、');
     out.short = `${house} 的 ${size.w}×${size.l} 帳上只有 ${+have.toFixed(2)}，要出 ${need}。`
       + (Object.keys(other).length ? `其他倉位：${places(other)}。` : '')
-      + (Object.keys(wide).length ? `1280×${size.l} 在 ${places(wide)}，請先做調整單。` : known || Object.keys(other).length ? '' : '帳上查無這個品項／規格。');
+      + (specs ? `庫存有別的規格：${specs}，要用它切請先做調整單。` : known || Object.keys(other).length ? '' : '帳上查無這個品項／規格。');
     return out;
   }
   function showWarnings() {
