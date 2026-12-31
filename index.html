@@ -3385,7 +3385,7 @@ if ('serviceWorker' in navigator) {
 </style>
 <script>
 (function () {
-  let catalog = [], loading = false;
+  let catalog = [], houses = [], loading = false;
   const n = s => String(s || '').toUpperCase().replace(/[\s\-_.()（）]/g, '');
   const $ = id => document.getElementById(id);
   async function load() {
@@ -3394,6 +3394,7 @@ if ('serviceWorker' in navigator) {
     try {
       const j = await gasJson(await fetch(gasGetUrl('module=catalog')));
       catalog = Array.isArray(j.customers) ? j.customers : [];
+      houses = Array.isArray(j.warehouses) ? j.warehouses : [];
     } catch (e) { console.warn('客戶品項清單讀取失敗', e); }
     loading = false;
   }
@@ -3431,7 +3432,39 @@ if ('serviceWorker' in navigator) {
       row.querySelector('.ship-batch-input').focus();
     });
   }
+  const houseHit = q => {
+    const k = n(q);
+    if (!k) return houses.slice(0, 12);
+    const code = houses.filter(h => n(h.c).includes(k)), name = houses.filter(h => !code.includes(h) && n(h.n).includes(k));
+    return code.concat(name).slice(0, 12);
+  };
+  const setHouse = (el, code) => {
+    const note = el.closest('.item-row').querySelector('.ship-note-input');
+    const rest = note.value.replace(/倉位\S*\s*/g, '').trim();
+    note.value = [code ? '倉位' + code : '', rest].filter(Boolean).join(' ');
+    el.value = code;
+  };
+  function housePick(el) {
+    show(box(el), houseHit(el.value.trim()), h => `${esc(h.c)}<small>${esc(h.n)}</small>`, h => setHouse(el, h.c));
+  }
+  function houseCheck(el) {   // 只收清單裡的倉位，避免打錯
+    if (!houses.length) return;
+    const k = n(el.value);
+    const hit = houses.find(h => n(h.c) === k) || (k && houseHit(el.value).length === 1 ? houseHit(el.value)[0] : null);
+    el.placeholder = k && !hit ? '沒有這個倉位，請點清單' : '打倉位或名稱（選填）';
+    setHouse(el, hit ? hit.c : '');
+  }
+  function addHouseField(row) {
+    if (row.querySelector('.ship-house-input')) return;
+    const note = row.querySelector('.ship-note-input');
+    const d = document.createElement('div');
+    d.className = 'item-field';
+    d.innerHTML = '<label>倉位</label><input class="item-input ship-house-input" type="text" autocomplete="off" placeholder="打倉位或名稱（選填）">';
+    note.closest('.item-field').before(d);
+    d.firstElementChild.nextElementSibling.value = (note.value.match(/倉位(\S+)/) || ['', ''])[1];
+  }
   function addLabelChoice(row) {
+    addHouseField(row);
     if (row.querySelector('.ship-label-choice')) return;
     const note = row.querySelector('.ship-note-input');
     const d = document.createElement('div');
@@ -3456,14 +3489,17 @@ if ('serviceWorker' in navigator) {
     const t = e.target;
     if (t.id === 'ship_customer' || t.id === 'ship_customer_code') load().then(() => customerPick(t));
     else if (t.matches && t.matches('.ship-orig-input, .ship-product-input')) load().then(() => itemPick(t));
+    else if (t.matches && t.matches('.ship-house-input')) load().then(() => housePick(t));
   };
   document.addEventListener('input', onType);
   document.addEventListener('focusin', e => { if (e.target.closest && e.target.closest('#module-shipment')) onType(e); });
   document.addEventListener('focusout', e => {
     const wrap = e.target.closest && e.target.closest('#module-shipment .item-field, #module-shipment .field-group');
     if (wrap) setTimeout(() => wrap.querySelectorAll('.pick-list').forEach(b => b.classList.remove('show')), 200);
+    const t = e.target;
+    if (t.matches('.ship-house-input')) setTimeout(() => houseCheck(t), 250);
   });
-  window.__setShipCatalog = c => { catalog = c; };
+  window.__setShipCatalog = (c, h) => { catalog = c; houses = h || houses; };
 })();
 </script>
 </body>
