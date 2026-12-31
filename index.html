@@ -2892,6 +2892,8 @@ async function saveShipment() {
     if (productName || origCode || spec || qty || unit || batch || shipBatch || note) items.push({ productName, origCode, spec, qty, unit, batch, shipBatch, note });
   });
   if (!items.length) items.push({ productName:'', origCode:'', spec:'', qty:'', unit:'', batch:'', shipBatch:'', note:'' });
+  const noHouse = window.__missingHouse ? await window.__missingHouse() : 0;
+  if (noHouse) { showToast(`第 ${noHouse} 筆品項還沒選倉位`, 'err'); return; }
 
   const isEditing = !!shipEditingId;
   const oldRecord = isEditing ? shipRecords.find(r => r.id === shipEditingId) : null;
@@ -3451,7 +3453,7 @@ if ('serviceWorker' in navigator) {
     if (!houses.length) return;
     const k = n(el.value);
     const hit = houses.find(h => n(h.c) === k) || (k && houseHit(el.value).length === 1 ? houseHit(el.value)[0] : null);
-    el.placeholder = k && !hit ? '沒有這個倉位，請點清單' : '打倉位或名稱（選填）';
+    el.placeholder = k && !hit ? '沒有這個倉位，請點清單' : '打倉位或名稱（必填）';
     setHouse(el, hit ? hit.c : '');
   }
   function addHouseField(row) {
@@ -3459,7 +3461,7 @@ if ('serviceWorker' in navigator) {
     const note = row.querySelector('.ship-note-input');
     const d = document.createElement('div');
     d.className = 'item-field';
-    d.innerHTML = '<label>倉位</label><input class="item-input ship-house-input" type="text" autocomplete="off" placeholder="打倉位或名稱（選填）">';
+    d.innerHTML = '<label>倉位（必填）</label><input class="item-input ship-house-input" type="text" autocomplete="off" placeholder="打倉位或名稱（必填）">';
     note.closest('.item-field').before(d);
     d.firstElementChild.nextElementSibling.value = (note.value.match(/倉位(\S+)/) || ['', ''])[1];
   }
@@ -3499,6 +3501,17 @@ if ('serviceWorker' in navigator) {
     const t = e.target;
     if (t.matches('.ship-house-input')) setTimeout(() => houseCheck(t), 250);
   });
+  // 送出前檢查：回傳第一筆沒選倉位的品項序號，0 表示都有。清單讀不到時不擋，避免整個出貨停擺
+  window.__missingHouse = async () => {
+    await load();
+    if (!houses.length) return 0;
+    const rows = [...document.querySelectorAll('#shipItemsList .item-row')];
+    rows.forEach(r => { const el = r.querySelector('.ship-house-input'); if (el) houseCheck(el); });
+    const filled = r => [...r.querySelectorAll('.ship-product-input, .ship-orig-input, .ship-qty-input, .ship-batch-input')].some(x => x.value.trim());
+    const need = rows.filter(filled);
+    const bad = (need.length ? need : rows.slice(0, 1)).find(r => !/倉位\S/.test(r.querySelector('.ship-note-input').value));
+    return bad ? rows.indexOf(bad) + 1 : 0;
+  };
   window.__setShipCatalog = (c, h) => { catalog = c; houses = h || houses; };
 })();
 </script>
