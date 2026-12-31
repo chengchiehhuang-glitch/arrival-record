@@ -3376,5 +3376,89 @@ if ('serviceWorker' in navigator) {
   });
 }
 </script>
+<!-- 出貨登記：客戶與品項關鍵字點選（清單由後端 module=catalog 提供；沒有清單時畫面照舊） -->
+<style>
+.pick-list{display:none;border:1px solid #b9cad4;border-radius:10px;margin-top:4px;background:#fff;max-height:260px;overflow:auto;text-align:left}
+.pick-list.show{display:block}
+.pick-opt{padding:10px 12px;border-bottom:1px solid #e3ebef;font-size:15px;color:#18272f;cursor:pointer}
+.pick-opt small{display:block;color:#718794;font-size:12px}
+</style>
+<script>
+(function () {
+  let catalog = [], loading = false;
+  const n = s => String(s || '').toUpperCase().replace(/[\s\-_.()（）]/g, '');
+  const $ = id => document.getElementById(id);
+  async function load() {
+    if (catalog.length || loading) return;
+    loading = true;
+    try {
+      const j = await gasJson(await fetch(gasGetUrl('module=catalog')));
+      catalog = Array.isArray(j.customers) ? j.customers : [];
+    } catch (e) { console.warn('客戶品項清單讀取失敗', e); }
+    loading = false;
+  }
+  function box(after) {
+    let b = after.parentElement.querySelector(':scope > .pick-list');
+    if (!b) { b = document.createElement('div'); b.className = 'pick-list'; after.parentElement.appendChild(b); }
+    return b;
+  }
+  function show(b, list, label, pick) {
+    b.innerHTML = list.map((x, i) => `<div class="pick-opt" data-i="${i}">${label(x)}</div>`).join('');
+    b.classList.toggle('show', list.length > 0);
+    b.onpointerdown = e => e.preventDefault();
+    b.onclick = e => { const o = e.target.closest('.pick-opt'); if (o) { pick(list[+o.dataset.i]); b.classList.remove('show'); } };
+  }
+  function current() {
+    const name = $('ship_customer').value.trim(), code = $('ship_customer_code').value.trim();
+    const hit = catalog.filter(c => (code ? n(c.code) === n(code) : true) && (name ? c.name.includes(name) || name.includes(c.name) : !!code));
+    return hit.length === 1 ? hit[0] : hit.find(c => c.name === name) || null;
+  }
+  function customerPick(el) {
+    const q = el.value.trim(), b = box($('shipCustomerPicker'));
+    const hit = q ? catalog.filter(c => n(c.code).startsWith(n(q)) || n(c.name).includes(n(q))).slice(0, 12) : [];
+    show(b, hit, c => `${esc(c.name)}<small>編號 ${esc(c.code || '無')}　最近出貨 ${esc(c.last.slice(5))}</small>`,
+      c => { $('ship_customer').value = c.name; $('ship_customer_code').value = c.code; });
+  }
+  function itemPick(el) {
+    const c = current(), row = el.closest('.item-row'), q = n(el.value);
+    if (!c || !row) return;
+    const hit = c.items.filter(x => !q || n(x.o).includes(q) || n(x.i).includes(q)).slice(0, 12);
+    show(box(el), hit, x => `${esc(x.o || '（無原編）')}<small>${esc(x.i)}　${esc(x.w || '640')}×${esc(x.l)}　${esc(x.d.slice(5))} 出過</small>`, x => {
+      row.querySelector('.ship-product-input').value = x.i;
+      row.querySelector('.ship-orig-input').value = x.o;
+      if (x.l) row.querySelector('.ship-spec-input').value = `${x.w || 640}x${x.l}M`;
+      row.querySelector('.ship-unit-input').value = 'R';
+      row.querySelector('.ship-batch-input').focus();
+    });
+  }
+  function addLabelChoice(row) {
+    if (row.querySelector('.ship-label-choice')) return;
+    const note = row.querySelector('.ship-note-input');
+    const d = document.createElement('div');
+    d.className = 'item-field';
+    d.innerHTML = '<label>標籤</label><select class="item-input ship-label-choice"><option value="">換標</option><option>不換標</option><option>不貼標</option></select>';
+    note.closest('.item-field').before(d);
+    const sel = d.querySelector('select');
+    sel.value = (note.value.match(/不換標|不貼標/) || [''])[0];
+    sel.onchange = () => { note.value = [sel.value, note.value.replace(/(不換標|不貼標)\s*/g, '').trim()].filter(Boolean).join(' '); };
+    row.querySelector('.ship-ship-batch-input').placeholder = '留空由系統計算';
+  }
+  const list = $('shipItemsList');
+  new MutationObserver(() => list.querySelectorAll('.item-row').forEach(addLabelChoice)).observe(list, { childList: true });
+  list.querySelectorAll('.item-row').forEach(addLabelChoice);
+  const onType = e => {
+    const t = e.target;
+    if (t.id === 'ship_customer' || t.id === 'ship_customer_code') load().then(() => customerPick(t));
+    else if (t.matches && t.matches('.ship-orig-input, .ship-product-input')) load().then(() => itemPick(t));
+  };
+  document.addEventListener('input', onType);
+  document.addEventListener('focusin', e => { if (e.target.closest && e.target.closest('#module-shipment')) onType(e); });
+  document.addEventListener('focusout', e => {
+    const wrap = e.target.closest && e.target.closest('#module-shipment .item-field, #module-shipment .field-group');
+    if (wrap) setTimeout(() => wrap.querySelectorAll('.pick-list').forEach(b => b.classList.remove('show')), 200);
+  });
+  window.__setShipCatalog = c => { catalog = c; };
+})();
+</script>
 </body>
 </html>
